@@ -3,7 +3,9 @@ from urllib.parse import unquote
 from bs4 import BeautifulSoup
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 import httpx
+import edge_tts
 
 app = FastAPI(title="Stark API", version="1.0.0")
 
@@ -95,7 +97,6 @@ async def status():
 async def consultar(q: str = Query(..., min_length=2)):
     ql = q.strip().lower()
 
-    # 1. Consulta de clima (ignorando palavras como "jarvis" e "agora")
     if any(p in ql for p in ("clima", "tempo", "temperatura")):
         m = re.search(r"(?:clima|tempo|temperatura)(?:\s+(?:em|de|do|da))?\s+(.+)", ql)
         cidade = m.group(1).strip(" ?!.,") if m else "Belém"
@@ -113,7 +114,6 @@ async def consultar(q: str = Query(..., min_length=2)):
             "dados": dados,
         }
 
-    # 2. Resposta direta antes de chamar a busca na web
     if "maior país do mundo" in ql or "maior pais do mundo" in ql:
         return {
             "tipo": "geografia",
@@ -121,7 +121,6 @@ async def consultar(q: str = Query(..., min_length=2)):
             "fontes": [],
         }
 
-    # 3. Busca na web protegida contra erro 500
     fontes = await buscar_na_web(q)
     if fontes and fontes[0].get("trecho_pagina"):
         return {"tipo": "web", "resposta": fontes[0]["trecho_pagina"], "fontes": fontes}
@@ -131,3 +130,16 @@ async def consultar(q: str = Query(..., min_length=2)):
         "resposta": "Não encontrei resultados na web no momento.",
         "fontes": [],
     }
+
+
+@app.get("/falar")
+async def falar(texto: str = Query(..., min_length=1)):
+    try:
+        comunicador = edge_tts.Communicate(texto, "pt-BR-AntonioNeural")
+        audio = b""
+        async for chunk in comunicador.stream():
+            if chunk["type"] == "audio":
+                audio += chunk["data"]
+        return Response(content=audio, media_type="audio/mpeg")
+    except Exception as e:
+        return Response(content=f"Erro ao gerar áudio: {e}", status_code=500)
