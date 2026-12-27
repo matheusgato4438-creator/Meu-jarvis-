@@ -1,11 +1,11 @@
 import re
-from urllib.parse import unquote
-from bs4 import BeautifulSoup
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 import httpx
 import edge_tts
+from google import genai
+from google.genai import types
 
 app = FastAPI(title="Stark API", version="1.0.0")
 
@@ -17,6 +17,13 @@ app.add_middleware(
 )
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; StarkBot/1.0)"}
+client_ia = genai.Client()
+
+INSTRUCAO_JARVIS = (
+    "Você é o J.A.R.V.I.S., um assistente de IA inteligente, objetivo e refinado "
+    "que trata o usuário como 'Senhor Stark'. Responda em português do Brasil de forma "
+    "clara, útil e concisa, sem enrolação e sem usar formatação excessiva que atrapalhe a leitura em voz alta."
+)
 
 
 async def clima_agora(cidade: str) -> dict:
@@ -53,39 +60,17 @@ async def clima_agora(cidade: str) -> dict:
         return {"erro": f"Falha ao consultar clima: {str(e)}"}
 
 
-async def buscar_na_web(pergunta: str) -> list[dict]:
-    try:
-        async with httpx.AsyncClient(timeout=10.0, headers=HEADERS, follow_redirects=True) as client:
-            r = await client.get("https://html.duckduckgo.com/html/", params={"q": pergunta})
-            r.raise_for_status()
-            soup = BeautifulSoup(r.text, "html.parser")
-            itens = []
-            for card in soup.select(".result")[:3]:
-                a = card.select_one(".result__a")
-                snip = card.select_one(".result__snippet")
-                if not a:
-                    continue
-                href = a.get("href", "")
-                m = re.search(r"uddg=([^&]+)", href)
-                url = unquote(m.group(1)) if m else href
-                trecho = ""
-                if url.startswith("http"):
-                    try:
-                        pg = await client.get(url, timeout=6.0)
-                        pg_soup = BeautifulSoup(pg.text, "html.parser")
-                        for tag in pg_soup(["script", "style", "nav", "footer"]):
-                            tag.decompose()
-                        trecho = " ".join(pg_soup.get_text(" ", strip=True).split())[:300]
-                    except Exception:
-                        trecho = ""
-                itens.append({
-                    "titulo": a.get_text(" ", strip=True),
-                    "url": url,
-                    "trecho_pagina": trecho or (snip.get_text(" ", strip=True) if snip else ""),
-                })
-            return itens
-    except Exception:
-        return []
+async def responder_com_ia(pergunta: str) -> str:
+    resposta = await client_ia.aio.models.generate_content(
+        model="gemini-3.8-flash",
+        contents=pergunta,
+        config=types.GenerateContentConfig(
+            system_instruction=INSTRUCAO_JARVIS,
+            temperature=0.6,
+            max_output_tokens=400,
+        ),
+    )
+    return (resposta.text or "").strip() or "Não consegui formular uma resposta agora, Senhor Stark."
 
 
 @app.get("/")
@@ -106,30 +91,18 @@ async def consultar(q: str = Query(..., min_length=2)):
             cidade = "Belém"
 
         dados = await clima_agora(cidade)
-        if "erro" in dados:
-            return {"tipo": "clima", "resposta": dados["erro"], "dados": dados}
-        return {
-            "tipo": "clima",
-            "resposta": f"{dados['local']}: {dados['temperatura_c']}°C",
-            "dados": dados,
-        }
+        if "erro" not in dados:
+            return {
+                "tipo": "clima",
+                "resposta": f"Em {dados['local']}, estão {dados['temperatura_c']}°C, Senhor Stark.",
+                "dados": dados,
+            }
 
-    if "maior país do mundo" in ql or "maior pais do mundo" in ql:
-        return {
-            "tipo": "geografia",
-            "resposta": "A Rússia é o maior país do mundo (~17,1 milhões de km²).",
-            "fontes": [],
-        }
-
-    fontes = await buscar_na_web(q)
-    if fontes and fontes[0].get("trecho_pagina"):
-        return {"tipo": "web", "resposta": fontes[0]["trecho_pagina"], "fontes": fontes}
-
-    return {
-        "tipo": "web",
-        "resposta": "Não encontrei resultados na web no momento.",
-        "fontes": [],
-    }
+    try:
+        texto_ia = await responder_com_ia(q)
+        return {"tipo": "ia", "resposta": texto_ia}
+    except Exception as e:
+        return {"tipo": "erro", "resposta": f"Falha na IA: {str(e)}"}
 
 
 @app.get("/falar")
