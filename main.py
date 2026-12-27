@@ -1,3 +1,4 @@
+import asyncio
 import re
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,9 +21,10 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; StarkBot/1.0)"}
 client_ia = genai.Client()
 
 INSTRUCAO_JARVIS = (
-    "Você é o J.A.R.V.I.S., um assistente de IA inteligente, objetivo e refinado "
-    "que trata o usuário como 'Senhor Stark'. Responda em português do Brasil de forma "
-    "clara, útil e concisa, sem enrolação e sem usar formatação excessiva que atrapalhe a leitura em voz alta."
+    "Você é o J.A.R.V.I.S., um assistente de IA inteligente, objetivo e refinado. "
+    "Responda diretamente à pergunta em português do Brasil de forma clara, útil e concisa, "
+    "sem começar com saudações repetitivas (como 'Às ordens' ou 'Pois não') e sem usar "
+    "formatação excessiva que atrapalhe a leitura em voz alta."
 )
 
 
@@ -61,16 +63,31 @@ async def clima_agora(cidade: str) -> dict:
 
 
 async def responder_com_ia(pergunta: str) -> str:
-    resposta = await client_ia.aio.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=pergunta,
-        config=types.GenerateContentConfig(
-            system_instruction=INSTRUCAO_JARVIS,
-            temperature=0.6,
-            max_output_tokens=1500,
-        ),
-    )
-    return (resposta.text or "").strip() or "Não consegui formular uma resposta agora, Senhor Stark."
+    modelos = ["gemini-3.8-flash", "gemini-2.5-flash"]
+
+    for modelo in modelos:
+        for _ in range(2):
+            try:
+                resposta = await client_ia.aio.models.generate_content(
+                    model=modelo,
+                    contents=pergunta,
+                    config=types.GenerateContentConfig(
+                        system_instruction=INSTRUCAO_JARVIS,
+                        temperature=0.6,
+                        max_output_tokens=1500,
+                    ),
+                )
+                texto = (resposta.text or "").strip()
+                if texto:
+                    return texto
+            except Exception as e:
+                msg = str(e)
+                if "503" in msg or "UNAVAILABLE" in msg:
+                    await asyncio.sleep(1.5)
+                    continue
+                break
+
+    return "Os servidores do modelo estão com excesso de procura neste momento, Senhor Stark. Tente novamente em alguns segundos."
 
 
 @app.get("/")
@@ -116,9 +133,3 @@ async def falar(texto: str = Query(..., min_length=1)):
         return Response(content=audio, media_type="audio/mpeg")
     except Exception as e:
         return Response(content=f"Erro ao gerar áudio: {e}", status_code=500)
-INSTRUCAO_JARVIS = (
-    "Você é o J.A.R.V.I.S., um assistente de IA inteligente, objetivo e refinado. "
-    "Responda diretamente à pergunta em português do Brasil de forma clara, útil e concisa, "
-    "sem começar com saudações repetitivas (como 'Às ordens' ou 'Pois não') e sem usar "
-    "formatação excessiva que atrapalhe a leitura em voz alta."
-)
