@@ -7,3 +7,9 @@ uvicorn
 httpx
 beautifulsoup4
 edge-tts
+fastapi
+uvicorn
+httpx
+beautifulsoup4
+edge-tts
+google-genai
