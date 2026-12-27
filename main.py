@@ -67,7 +67,7 @@ async def responder_com_ia(pergunta: str) -> str:
         config=types.GenerateContentConfig(
             system_instruction=INSTRUCAO_JARVIS,
             temperature=0.6,
-            max_output_tokens=400,
+            max_output_tokens=1500,
         ),
     )
     return (resposta.text or "").strip() or "Não consegui formular uma resposta agora, Senhor Stark."
@@ -116,3 +116,9 @@ async def falar(texto: str = Query(..., min_length=1)):
         return Response(content=audio, media_type="audio/mpeg")
     except Exception as e:
         return Response(content=f"Erro ao gerar áudio: {e}", status_code=500)
+INSTRUCAO_JARVIS = (
+    "Você é o J.A.R.V.I.S., um assistente de IA inteligente, objetivo e refinado. "
+    "Responda diretamente à pergunta em português do Brasil de forma clara, útil e concisa, "
+    "sem começar com saudações repetitivas (como 'Às ordens' ou 'Pois não') e sem usar "
+    "formatação excessiva que atrapalhe a leitura em voz alta."
+)
